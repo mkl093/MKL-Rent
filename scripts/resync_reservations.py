@@ -7,18 +7,21 @@
 старых ошибок (например, строка удалена из сметы, а бронь осталась).
 
 По умолчанию — только показывает расхождения, ничего не меняя. С --apply — сохраняет.
-Повторный запуск после --apply расхождений не находит.
+Повторный запуск после --apply расхождений не находит. Каждый проект сохраняется
+отдельно: при сбое посреди прогона просто запустите скрипт ещё раз.
+
+В журнал аудита изменения брони не пишутся — сохраните вывод прогона с --apply.
 
 Пример:
     python -m scripts.resync_reservations
-    python -m scripts.resync_reservations --apply
+    python -m scripts.resync_reservations --apply | tee resync.log
 """
 
 from __future__ import annotations
 
 import argparse
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 # Регистрируем все модели: связи (Estimate → User и т.п.) резолвятся по имени класса.
@@ -32,7 +35,7 @@ from app.guests import models as _guests_models  # noqa: F401
 from app.inventory.models import EquipmentModel, Kit
 from app.numbering import models as _numbering_models  # noqa: F401
 from app.packing import models as _packing_models  # noqa: F401
-from app.projects.models import Project
+from app.projects.models import Project, ProjectReservation
 from app.returns import models as _returns_models  # noqa: F401
 from app.settings import models as _settings_models  # noqa: F401
 from app.staff import models as _staff_models  # noqa: F401
@@ -53,18 +56,38 @@ def _describe(db: Session, change: ReservationChange) -> str:
     return f"{name}: {_qty(change.before)} -> {_qty(change.after)}"
 
 
+def _removes_all(db: Session, project: Project, changes: list[ReservationChange]) -> bool:
+    """Синхронизация снимет всю бронь проекта (в сметах не осталось складских позиций)."""
+    if any(change.after is not None for change in changes):
+        return False
+    existing = db.scalar(
+        select(func.count())
+        .select_from(ProjectReservation)
+        .where(ProjectReservation.project_id == project.id)
+    )
+    return existing == len(changes)
+
+
 def run(db: Session, *, apply: bool) -> tuple[int, int]:
     """Пройти по всем проектам. Вернуть (затронуто проектов, всего изменений)."""
-    projects = db.execute(select(Project).order_by(Project.id)).scalars().all()
+    project_ids = db.execute(select(Project.id).order_by(Project.id)).scalars().all()
     touched = 0
     total = 0
-    for project in projects:
+    for project_id in project_ids:
+        # Сессия живёт весь прогон (expire_on_commit=False): сбрасываем кеш объектов,
+        # чтобы сметы и бронь каждого проекта читались из БД свежими, а не остались
+        # в памяти с предыдущих итераций (пользователи могут править сметы параллельно).
+        db.expire_all()
+        project = db.get(Project, project_id)
+        if project is None:  # удалён во время прогона
+            continue
         changes = reservation_changes(db, project)
         if not changes:
             continue
         touched += 1
         total += len(changes)
-        print(f"{project.number} «{project.name}» ({project.status.value}):")
+        note = " — снимается ВСЯ бронь проекта" if _removes_all(db, project, changes) else ""
+        print(f"{project.number} «{project.name}» ({project.status.value}){note}:")
         for change in changes:
             print(f"  {_describe(db, change)}")
         if apply:

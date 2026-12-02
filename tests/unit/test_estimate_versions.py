@@ -11,6 +11,7 @@ from app.accessory_kits.schemas import AccessoryKitInput
 from app.documents import builder
 from app.documents.enums import DocumentType
 from app.estimates import service, versions
+from app.estimates.models import EstimateLine
 from app.estimates.schemas import CustomLineInput, LineUpdate
 from app.inventory.enums import AccountingType
 from app.inventory.schemas import EquipmentModelCreate, KitInput
@@ -468,3 +469,107 @@ def test_resync_reservations_script_fixes_stale(db_session, env, capsys):
     assert _reservations(db_session, project) == {spot.id: 3}
     assert service.reservation_changes(db_session, project) == []
     assert resync_reservations.run(db_session, apply=True) == (0, 0)
+
+
+def _kit_reservations(db, project) -> set[int]:
+    rows = db.query(ProjectReservation).filter_by(project_id=project.id).all()
+    return {r.kit_id for r in rows if r.kit_id is not None}
+
+
+def test_resync_reservations_kits_and_accessory_kits(db_session, env, capsys):
+    """Пересчёт учитывает строки-комплекты и состав комплектов аксессуаров."""
+    from scripts import resync_reservations
+
+    project, spot, wash = env
+    section = versions.create_section(db_session, project, "A")
+    kit = kit_service.create_kit(db_session, KitInput(name="Кейс света"))
+    service.add_kit_line(db_session, section.active_version, project, kit)
+    ak = accessory_kit_service.create_kit(db_session, project, AccessoryKitInput(name="Кабели"))
+    accessory_kit_service.add_model_line(db_session, project, ak, wash, 4)
+    assert _kit_reservations(db_session, project) == {kit.id}
+    assert _reservations(db_session, project) == {wash.id: 4}
+
+    # Бронь комплекта потеряна, количество из комплекта аксессуаров неверное.
+    db_session.query(ProjectReservation).filter_by(project_id=project.id, kit_id=kit.id).delete()
+    db_session.query(ProjectReservation).filter_by(
+        project_id=project.id, model_id=wash.id
+    ).one().quantity = 1
+    db_session.commit()
+
+    changes = service.reservation_changes(db_session, project)
+    assert {(c.model_id, c.kit_id, c.before, c.after) for c in changes} == {
+        (None, kit.id, None, 1),
+        (wash.id, None, 1, 4),
+    }
+    assert resync_reservations.run(db_session, apply=True) == (1, 2)
+    out = capsys.readouterr().out
+    assert "комплект «Кейс света»: — -> 1" in out
+    assert "Заливка: 1 -> 4" in out
+    assert _kit_reservations(db_session, project) == {kit.id}
+    assert _reservations(db_session, project) == {wash.id: 4}
+
+
+def test_resync_reservations_flags_full_removal(db_session, env, capsys):
+    """Проект, у которого в сметах не осталось складских позиций, помечается отдельно."""
+    from scripts import resync_reservations
+
+    project, spot, _ = env
+    versions.create_section(db_session, project, "A")
+    db_session.add(ProjectReservation(project_id=project.id, model_id=spot.id, quantity=5))
+    db_session.commit()
+
+    assert resync_reservations.run(db_session, apply=False) == (1, 1)
+    assert "снимается ВСЯ бронь проекта" in capsys.readouterr().out
+
+
+def test_resync_reservations_reads_fresh_state(db_session, session_factory, env):
+    """Изменения, сделанные другой сессией после загрузки смет, учитываются:
+    скрипт не опирается на закешированные в своей сессии строки смет."""
+    from scripts import resync_reservations
+
+    project, spot, wash = env
+    section = versions.create_section(db_session, project, "A")
+    estimate = section.versions[0]
+    service.add_model(db_session, estimate, project, spot, 3)
+    service.add_model(db_session, estimate, project, wash, 2)
+    assert len(estimate.lines) == 2  # строки закешированы в сессии скрипта
+
+    # Другая сессия (пользователь) удаляет строку в обход пересчёта брони.
+    other = session_factory()
+    try:
+        other.query(EstimateLine).filter_by(estimate_id=estimate.id, model_id=spot.id).delete()
+        other.commit()
+    finally:
+        other.close()
+
+    assert resync_reservations.run(db_session, apply=True) == (1, 1)
+    assert _reservations(db_session, project) == {wash.id: 2}
+
+
+def test_resync_reservations_main_dry_run_and_apply(
+    db_session, session_factory, env, capsys, monkeypatch
+):
+    """main(): без флага ничего не меняет, с --apply сохраняет."""
+    from scripts import resync_reservations
+
+    project, spot, _ = env
+    section = versions.create_section(db_session, project, "A")
+    service.add_model(db_session, section.versions[0], project, spot, 3)
+    db_session.query(ProjectReservation).filter_by(project_id=project.id).one().quantity = 9
+    db_session.commit()
+    monkeypatch.setattr(resync_reservations, "SessionLocal", session_factory)
+
+    assert resync_reservations.main([]) == 0
+    out = capsys.readouterr().out
+    assert "Проектов с расхождениями: 1, изменений брони: 1" in out
+    assert "Для применения: --apply" in out
+    db_session.expire_all()
+    assert _reservations(db_session, project) == {spot.id: 9}
+
+    assert resync_reservations.main(["--apply"]) == 0
+    assert "Изменения сохранены." in capsys.readouterr().out
+    db_session.expire_all()
+    assert _reservations(db_session, project) == {spot.id: 3}
+
+    assert resync_reservations.main([]) == 0
+    assert "Проектов с расхождениями: 0" in capsys.readouterr().out

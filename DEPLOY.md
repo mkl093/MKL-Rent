@@ -470,10 +470,12 @@ docker compose exec web python -m scripts.make_thumbnails
 - **Оборудование удалено из сметы, но осталось в списке оборудования проекта** —
   бронь, «зависшая» до исправления (коммит `cc28dc1`). Пересчитать бронь всех проектов
   по активным версиям смет: сначала посмотреть расхождения, затем применить (перед
-  `--apply` желательно сделать backup, §8.1):
+  `--apply` желательно сделать backup, §8.1). В журнал аудита пересчёт не пишется —
+  вывод `--apply` сохраняется в файл. Проекты с пометкой «снимается ВСЯ бронь»
+  проверьте отдельно: в их сметах не осталось складских позиций.
   ```bash
   docker compose exec web python -m scripts.resync_reservations
-  docker compose exec web python -m scripts.resync_reservations --apply
+  docker compose exec -T web python -m scripts.resync_reservations --apply | tee resync.log
   ```
 
 - **restore падает с `FileExistsError: ... '/data/storage'`** — образ собран из версии
