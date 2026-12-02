@@ -467,6 +467,15 @@ docker compose exec web python -m scripts.make_thumbnails
 
 ## 12. Troubleshooting
 
+- **Оборудование удалено из сметы, но осталось в списке оборудования проекта** —
+  бронь, «зависшая» до исправления (коммит `cc28dc1`). Пересчитать бронь всех проектов
+  по активным версиям смет: сначала посмотреть расхождения, затем применить (перед
+  `--apply` желательно сделать backup, §8.1):
+  ```bash
+  docker compose exec web python -m scripts.resync_reservations
+  docker compose exec web python -m scripts.resync_reservations --apply
+  ```
+
 - **restore падает с `FileExistsError: ... '/data/storage'`** — образ собран из версии
   до исправления восстановления файлов в Docker-томе. База к этому моменту уже
   восстановлена, не скопированы только файлы. Обновите код и пересоберите образ

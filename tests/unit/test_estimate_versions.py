@@ -440,3 +440,31 @@ def test_delete_line_releases_reservation(db_session, env):
     service.sync_reservations(db_session, project)
     assert _reservations(db_session, project) == {wash.id: 2}
     assert [ln.model_id for ln in estimate.lines] == [wash.id]
+
+
+def test_resync_reservations_script_fixes_stale(db_session, env, capsys):
+    """Скрипт пересчёта брони: dry-run только показывает, --apply приводит к смете."""
+    from scripts import resync_reservations
+
+    project, spot, wash = env
+    section = versions.create_section(db_session, project, "A")
+    service.add_model(db_session, section.versions[0], project, spot, 3)
+    # «Зависшая» бронь: неверное количество и модель, которой в смете нет.
+    db_session.query(ProjectReservation).filter_by(project_id=project.id).one().quantity = 7
+    db_session.add(ProjectReservation(project_id=project.id, model_id=wash.id, quantity=2))
+    db_session.commit()
+
+    changes = service.reservation_changes(db_session, project)
+    assert {(c.model_id, c.before, c.after) for c in changes} == {
+        (spot.id, 7, 3),
+        (wash.id, 2, None),
+    }
+
+    assert resync_reservations.run(db_session, apply=False) == (1, 2)
+    assert "Прожектор: 7 -> 3" in capsys.readouterr().out
+    assert _reservations(db_session, project) == {spot.id: 7, wash.id: 2}
+
+    assert resync_reservations.run(db_session, apply=True) == (1, 2)
+    assert _reservations(db_session, project) == {spot.id: 3}
+    assert service.reservation_changes(db_session, project) == []
+    assert resync_reservations.run(db_session, apply=True) == (0, 0)

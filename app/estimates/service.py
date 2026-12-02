@@ -32,9 +32,7 @@ class EstimateLocked(EstimateError):
 def ensure_editable(estimate: Estimate) -> None:
     """Проверка перед любой мутацией версии сметы (строки, скидка, коэффициент…)."""
     if estimate.is_locked:
-        raise EstimateLocked(
-            f"Версия {estimate.display_number} заморожена — изменения запрещены"
-        )
+        raise EstimateLocked(f"Версия {estimate.display_number} заморожена — изменения запрещены")
 
 
 def get_estimate(db: Session, project: Project) -> Estimate | None:
@@ -492,6 +490,44 @@ def sync_reservations(db: Session, project: Project) -> None:
         if kit_id not in wanted_kits:
             db.delete(res)
     db.commit()
+
+
+@dataclass(frozen=True)
+class ReservationChange:
+    """Расхождение брони проекта со сметой: ровно одно из model_id/kit_id задано.
+
+    before/after — количество в брони сейчас и после синхронизации;
+    None — записи брони нет (до) или не будет (после).
+    """
+
+    model_id: int | None
+    kit_id: int | None
+    before: int | None
+    after: int | None
+
+
+def reservation_changes(db: Session, project: Project) -> list[ReservationChange]:
+    """Что изменит sync_reservations для проекта — без изменений в БД."""
+    wanted_models, wanted_kits = wanted_reservations(db, project, active_versions(db, project))
+    reservations = (
+        db.execute(select(ProjectReservation).where(ProjectReservation.project_id == project.id))
+        .scalars()
+        .all()
+    )
+    existing_models = {r.model_id: r.quantity for r in reservations if r.model_id is not None}
+    existing_kits = {r.kit_id for r in reservations if r.kit_id is not None}
+
+    changes: list[ReservationChange] = []
+    for model_id in sorted(wanted_models.keys() | existing_models.keys()):
+        before = existing_models.get(model_id)
+        after = wanted_models.get(model_id)
+        if before != after:
+            changes.append(ReservationChange(model_id, None, before, after))
+    for kit_id in sorted(wanted_kits ^ existing_kits):
+        before = 1 if kit_id in existing_kits else None
+        after = 1 if kit_id in wanted_kits else None
+        changes.append(ReservationChange(None, kit_id, before, after))
+    return changes
 
 
 def copy_line(line: EstimateLine) -> EstimateLine:
