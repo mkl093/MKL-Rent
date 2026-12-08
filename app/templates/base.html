@@ -9,24 +9,14 @@
   <link rel="stylesheet" href="{{ static_url('css/app.css') }}">
 </head>
 <body class="bg-body-tertiary">
+{% from "_icons.html" import icon %}
 {% if current_user %}
   <nav class="navbar navbar-expand-md bg-dark border-bottom" data-bs-theme="dark">
     <div class="container-fluid">
       <a class="navbar-brand fw-semibold" href="/">{{ company.company_name if company and company.company_name else "rental-inventory" }}</a>
       <a class="btn btn-outline-light btn-sm d-lg-none me-2 d-inline-flex align-items-center gap-1"
          href="/inventory/scan?autostart=1" title="Поиск по штрих-коду">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M1.5 4.5V1.5H4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M11.5 1.5H14.5V4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M14.5 11.5V14.5H11.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M4.5 14.5H1.5V11.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-          <rect x="4" y="5.5" width="0.9" height="5" fill="currentColor"/>
-          <rect x="5.6" y="5.5" width="1.5" height="5" fill="currentColor"/>
-          <rect x="7.8" y="5.5" width="0.9" height="5" fill="currentColor"/>
-          <rect x="9.2" y="5.5" width="0.9" height="5" fill="currentColor"/>
-          <rect x="10.6" y="5.5" width="1.5" height="5" fill="currentColor"/>
-          <rect x="12.6" y="5.5" width="0.9" height="5" fill="currentColor"/>
-        </svg>
+        {{ icon('scan') }}
         <span>Скан</span>
       </a>
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainnav"
@@ -36,19 +26,34 @@
       <div class="collapse navbar-collapse" id="mainnav">
         <ul class="navbar-nav me-auto mb-2 mb-md-0">
           {% set path = request.url.path %}
-          <li class="nav-item"><a class="nav-link {% if path == '/' %}active{% endif %}" href="/">Главная</a></li>
-          <li class="nav-item"><a class="nav-link {% if path.startswith('/projects') %}active{% endif %}" href="/projects">Проекты</a></li>
-          <li class="nav-item"><a class="nav-link {% if path.startswith('/inventory') %}active{% endif %}" href="/inventory">Склад</a></li>
-          <li class="nav-item"><a class="nav-link {% if path.startswith('/staff') %}active{% endif %}" href="/staff">Персонал</a></li>
-          <li class="nav-item"><a class="nav-link {% if path.startswith('/transport') %}active{% endif %}" href="/transport">Транспорт</a></li>
-          <li class="nav-item"><a class="nav-link {% if path.startswith('/calendar') %}active{% endif %}" href="/calendar">Календарь</a></li>
-          <li class="nav-item"><a class="nav-link {% if path.startswith('/guest-access') %}active{% endif %}" href="/guest-access">Гостевой доступ</a></li>
-          <li class="nav-item"><a class="nav-link {% if path.startswith('/settings') %}active{% endif %}" href="/settings">Настройки</a></li>
+          {# Пиктограммы — на телефоне (меню раскрыто списком) и от 1400px. Между ними меню
+             и так занимает всю ширину, поэтому там только текст. #}
+          {% set nav_items = [
+            ('/', 'home', 'Главная'),
+            ('/projects', 'folder', 'Проекты'),
+            ('/inventory', 'box', 'Склад'),
+            ('/staff', 'people', 'Персонал'),
+            ('/transport', 'truck', 'Транспорт'),
+            ('/calendar', 'calendar', 'Календарь'),
+            ('/guest-access', 'key', 'Гостевой доступ'),
+            ('/settings', 'sliders', 'Настройки'),
+          ] %}
+          {% for href, icon_name, label in nav_items %}
+          {% set is_active = (path == '/') if href == '/' else path.startswith(href) %}
+          <li class="nav-item"><a class="nav-link d-flex align-items-center gap-2 gap-xxl-1 {% if is_active %}active{% endif %}" href="{{ href }}">{{ icon(icon_name, 'd-md-none d-xxl-inline') }}<span>{{ label }}</span></a></li>
+          {% endfor %}
         </ul>
         <div class="d-flex align-items-center gap-2">
           {% if current_project %}
-          <a class="btn btn-sm btn-outline-light" href="/projects/{{ current_project.id }}"
-             title="Текущий проект">⮌ {{ current_project.number }}</a>
+          {# Иконка — SVG, а не символ Юникода: стрелки вроде U+2B8C нет в шрифтах macOS.
+             Уже 1200px меню и так занимает всю ширину — номер только в подсказке. #}
+          <a class="btn btn-sm btn-outline-light d-inline-flex align-items-center gap-1 text-nowrap"
+             href="/projects/{{ current_project.id }}"
+             title="Вернуться в проект {{ current_project.number }}"
+             aria-label="Вернуться в проект {{ current_project.number }}">
+            {{ icon('back') }}
+            <span class="d-md-none d-xl-inline">{{ current_project.number }}</span>
+          </a>
           {% endif %}
           <span class="navbar-text">{{ current_user.username }}</span>
           <form method="post" action="/logout" class="m-0">
