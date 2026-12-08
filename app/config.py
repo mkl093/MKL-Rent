@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # Автоматический ежедневный backup по расписанию (планировщик внутри приложения).
     # В production (Docker) включается через BACKUP_AUTO=true.
     backup_auto: bool = False
+    # Авто-backup выполняет отдельный процесс (в Docker — сервис scheduler), а не этот.
+    # Влияет только на надпись в разделе резервных копий: web в Docker работает с
+    # BACKUP_AUTO=false, но копии по расписанию при этом создаются.
+    backup_auto_external: bool = False
 
     @property
     def is_production(self) -> bool:

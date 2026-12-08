@@ -37,6 +37,7 @@ def backup_page(
             "backup_time": settings.backup_time,
             "retention_days": settings.backup_retention_days,
             "auto": settings.backup_auto,
+            "auto_external": settings.backup_auto_external,
         },
         db=db,
         user=user,

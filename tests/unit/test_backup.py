@@ -140,3 +140,50 @@ def test_backup_page_renders(auth_client):
     assert page.status_code == 200
     assert "Резервные копии" in page.text
     assert "Восстановление" in page.text
+
+
+def _set_auto(monkeypatch, *, auto, external):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "backup_auto", auto)
+    monkeypatch.setattr(get_settings(), "backup_auto_external", external)
+
+
+def _auto_status(page_text: str) -> str:
+    return " ".join(re.search(r"Авто-backup:(.*?)</div>", page_text, re.S).group(1).split())
+
+
+def test_backup_page_auto_status_in_process(auth_client, monkeypatch):
+    _set_auto(monkeypatch, auto=True, external=False)
+    status = _auto_status(auth_client.get("/backup").text)
+    assert "включён, ежедневно в" in status
+    assert "scheduler" not in status and "выключен" not in status
+
+
+def test_backup_page_auto_status_external_scheduler(auth_client, monkeypatch):
+    # Docker: web с BACKUP_AUTO=false, копии делает сервис scheduler — не «выключен».
+    _set_auto(monkeypatch, auto=False, external=True)
+    status = _auto_status(auth_client.get("/backup").text)
+    assert "включён, ежедневно в" in status
+    assert "(сервис scheduler)" in status
+    assert "выключен" not in status
+
+
+def test_backup_page_auto_status_disabled(auth_client, monkeypatch):
+    _set_auto(monkeypatch, auto=False, external=False)
+    status = _auto_status(auth_client.get("/backup").text)
+    assert status.startswith("выключен")
+    assert "BACKUP_AUTO=true" in status
+
+
+def test_compose_marks_web_auto_backup_as_external():
+    """В Docker web не делает авто-backup сам, но сообщает, что его делает scheduler."""
+    compose = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text(
+        encoding="utf-8"
+    )
+    services = re.split(r"\n  (?=[a-z]+:\n)", compose.split("\nservices:\n", 1)[1])
+    by_name = {block.split(":", 1)[0].strip(): block for block in services}
+    assert 'BACKUP_AUTO: "false"' in by_name["web"]
+    assert 'BACKUP_AUTO_EXTERNAL: "true"' in by_name["web"]
+    assert 'BACKUP_AUTO: "true"' in by_name["scheduler"]
+    assert "BACKUP_AUTO_EXTERNAL" not in by_name["scheduler"]
