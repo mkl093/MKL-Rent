@@ -100,8 +100,21 @@
         <dt class="col-5 col-sm-3">Вес единицы</dt><dd class="col-7 col-sm-9">{{ model.weight_kg }} кг</dd>
         <dt class="col-5 col-sm-3">Габариты</dt><dd class="col-7 col-sm-9">{{ model.length_mm }}×{{ model.width_mm }}×{{ model.height_mm }} мм</dd>
         {% if model.has_packing %}
+        {% set pack = model.packing %}
+        {% set pack_gen = "рэка" if pack.packing_type.value == "rack" else "кейса" %}
         <dt class="col-5 col-sm-3">Упаковка</dt>
-        <dd class="col-7 col-sm-9">{{ model.packing.name_for(model.name) }} · вместимость {{ model.packing.capacity }} · пустая {{ model.packing.empty_weight_kg }} кг</dd>
+        <dd class="col-7 col-sm-9">{{ pack.name_for(model.name) }} · вместимость {{ pack.capacity }} шт.</dd>
+        <dt class="col-5 col-sm-3">Вес {{ pack_gen }} (пустого)</dt>
+        <dd class="col-7 col-sm-9">{% if pack.empty_weight_kg %}{{ pack.empty_weight_kg }} кг{% else %}не указан{% endif %}</dd>
+        <dt class="col-5 col-sm-3">Вес {{ pack_gen }} с содержимым</dt>
+        {# Без веса упаковки или единицы сумма была бы занижена — не показываем её. #}
+        <dd class="col-7 col-sm-9">{% if pack.empty_weight_kg and model.weight_kg %}{{ pack.full_weight_kg }} кг
+          <span class="text-secondary">· {{ pack.empty_weight_kg }} + {{ pack.capacity }} × {{ model.weight_kg }}</span>
+          {%- elif pack.empty_weight_kg %}не рассчитан: не указан вес единицы
+          {%- elif not model.weight_kg %}не рассчитан: не указаны вес единицы и вес {{ pack_gen }}
+          {%- else %}не рассчитан: не указан вес {{ pack_gen }}{% endif %}</dd>
+        <dt class="col-5 col-sm-3">Размеры {{ pack_gen }} (Д×Ш×В)</dt>
+        <dd class="col-7 col-sm-9">{% if pack.length_mm or pack.width_mm or pack.height_mm %}{{ pack.length_mm or "—" }}×{{ pack.width_mm or "—" }}×{{ pack.height_mm or "—" }} мм{% else %}не указаны{% endif %}</dd>
         {% endif %}
         {% if model.accessories %}
         <dt class="col-5 col-sm-3">Комплектация</dt>

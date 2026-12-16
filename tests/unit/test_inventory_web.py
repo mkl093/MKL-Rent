@@ -582,3 +582,99 @@ def test_bulk_actions_ignore_foreign_model_items(auth_client, db_session):
         follow_redirects=False,
     )
     assert item_service.get_item(db_session, other_item_ids[0]).status == ItemStatus.ACTIVE
+
+
+# --- Упаковка в карточке модели ------------------------------------------------
+
+
+def _card_text(auth_client, db_session, *, weight_kg="0", packing=None) -> str:
+    """Текст карточки модели без разметки и лишних пробелов."""
+    from decimal import Decimal
+
+    from app.inventory.enums import AccountingType
+    from app.inventory.schemas import EquipmentModelCreate, PackingRuleInput
+    from app.inventory.services import categories as cat_service
+    from app.inventory.services import equipment as eq_service
+
+    cat = cat_service.create_category(db_session, "Экраны")
+    model = eq_service.create_model(
+        db_session,
+        EquipmentModelCreate(
+            category_id=cat.id,
+            name="LAMP 3.91",
+            accounting_type=AccountingType.QUANTITY,
+            total_quantity=72,
+            weight_kg=Decimal(weight_kg),
+            packing=PackingRuleInput(**packing) if packing else None,
+        ),
+    )
+    resp = auth_client.get(f"/inventory/models/{model.id}")
+    assert resp.status_code == 200
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", resp.text))
+
+
+def test_model_card_shows_case_weight_and_size(auth_client, db_session):
+    text = _card_text(
+        auth_client,
+        db_session,
+        weight_kg="13.75",
+        packing={
+            "packing_type": "case",
+            "capacity": 6,
+            "empty_weight_kg": "64.35",
+            "length_mm": 1200,
+            "width_mm": 800,
+            "height_mm": 650,
+        },
+    )
+    assert "Кейс для LAMP 3.91 · вместимость 6 шт." in text
+    assert "Вес кейса (пустого) 64.350 кг" in text
+    # 64.35 + 6 × 13.75
+    assert "Вес кейса с содержимым 146.850 кг · 64.350 + 6 × 13.750" in text
+    assert "Размеры кейса (Д×Ш×В) 1200×800×650 мм" in text
+
+
+def test_model_card_rack_without_size(auth_client, db_session):
+    text = _card_text(
+        auth_client,
+        db_session,
+        weight_kg="10",
+        packing={"packing_type": "rack", "capacity": 2, "empty_weight_kg": "30"},
+    )
+    assert "Вес рэка (пустого) 30.000 кг" in text
+    assert "Вес рэка с содержимым 50.000 кг" in text
+    assert "Размеры рэка (Д×Ш×В) не указаны" in text
+
+
+@pytest.mark.parametrize(
+    ("unit", "empty", "reason"),
+    [
+        ("0", "30", "не указан вес единицы"),
+        ("10", "0", "не указан вес кейса"),
+        ("0", "0", "не указаны вес единицы и вес кейса"),
+    ],
+)
+def test_model_card_full_weight_needs_both_weights(auth_client, db_session, unit, empty, reason):
+    """Без одного из весов сумма занижена — вместо неё причина."""
+    text = _card_text(
+        auth_client,
+        db_session,
+        weight_kg=unit,
+        packing={"packing_type": "case", "capacity": 2, "empty_weight_kg": empty},
+    )
+    assert f"Вес кейса с содержимым не рассчитан: {reason} Размеры" in text
+
+
+def test_model_card_partial_case_size(auth_client, db_session):
+    """Незаполненный размер — прочерк, а не ноль."""
+    text = _card_text(
+        auth_client,
+        db_session,
+        packing={"packing_type": "case", "capacity": 2, "length_mm": 1200, "height_mm": 650},
+    )
+    assert "Размеры кейса (Д×Ш×В) 1200×—×650 мм" in text
+
+
+def test_model_card_without_packing(auth_client, db_session):
+    text = _card_text(auth_client, db_session, weight_kg="10")
+    assert "с содержимым" not in text and "(Д×Ш×В)" not in text

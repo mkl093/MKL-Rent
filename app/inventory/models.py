@@ -179,6 +179,16 @@ class PackingRule(Base, TimestampMixin):
             return 0
         return math.ceil(quantity / self.capacity)
 
+    @property
+    def content_weight_kg(self) -> Decimal:
+        """Вес содержимого полной упаковки: вместимость × вес единицы модели."""
+        return self.capacity * self.model.weight_kg
+
+    @property
+    def full_weight_kg(self) -> Decimal:
+        """Вес полной упаковки: пустая + содержимое."""
+        return self.empty_weight_kg + self.content_weight_kg
+
 
 class Kit(Base, TimestampMixin):
     """Комплект — кейс с фиксированной комплектацией (структура «Комплект»).
