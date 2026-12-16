@@ -5,8 +5,8 @@
   <a href="/projects/{{ project.id }}" class="btn btn-outline-secondary">К проекту</a>
 </div>
 
-{% macro doc_state(s) %}
-  {% if not s.available %}<span class="text-secondary">недоступно (нет packing-листа)</span>
+{% macro doc_state(s, unavailable="недоступно (нет packing-листа)") %}
+  {% if not s.available %}<span class="text-secondary">{{ unavailable }}</span>
   {% elif not s.generated %}<span class="badge text-bg-secondary">не сформирован</span>
   {% elif s.stale %}<span class="badge text-bg-warning">устарел</span>
     <span class="small text-secondary">{{ format_datetime(s.document.generated_at) }}</span>
@@ -15,7 +15,7 @@
   {% endif %}
 {% endmacro %}
 
-{# Кнопки документа; obj_id — id версии сметы / packing-листа, None — документ проекта. #}
+{# Кнопки документа; obj_id — id версии сметы / packing-листа / машины проекта, None — документ проекта. #}
 {% macro doc_actions(s, project_id, obj_field, obj_id, token) %}
   <div class="d-inline-flex gap-1">
     {% set path = s.doc_type.value ~ ('/' ~ obj_id if obj_id is not none else '') ~ '/' ~ s.language.value %}
@@ -114,4 +114,51 @@
   </div>
 </div>
 <p class="text-secondary small mt-2">PDF хранит только последнюю версию каждого документа и языка. После изменения данных он помечается «устарел» — сформируйте заново. Packing-лист по машинам собирается из листов всех площадок; общий packing-лист и лист комплектации суммируют одинаковые модели всех площадок.</p>
+
+{% if vehicle_docs %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 mt-4" id="vehicle-docs">
+  <h2 class="h5 m-0">Packing-листы отдельных машин</h2>
+  <a href="/projects/{{ project.id }}/transport" class="btn btn-sm btn-outline-secondary">Распределение по машинам</a>
+</div>
+{% if vehicle_docs|selectattr("available")|list %}
+<form method="post" class="card card-body py-2 mb-2 d-flex flex-row flex-wrap align-items-center gap-2">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="back" value="/projects/{{ project.id }}/documents#vehicle-docs">
+  <span class="small text-secondary">Все машины отдельными файлами:</span>
+  <select name="doc_type" class="form-select form-select-sm w-auto" aria-label="Формат">
+    <option value="transport_full" selected>полный формат</option>
+    <option value="transport">краткий формат</option>
+  </select>
+  <select name="language" class="form-select form-select-sm w-auto" aria-label="Язык">
+    {% for s in vehicle_docs[0].statuses if s.doc_type.value == "transport" %}
+    <option value="{{ s.language.value }}">{{ s.language.label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn btn-sm btn-primary" formaction="/projects/{{ project.id }}/documents/generate-vehicles">Сформировать для всех машин</button>
+  <button class="btn btn-sm btn-outline-secondary" formaction="/projects/{{ project.id }}/documents/vehicles-zip"
+          title="Устаревшие и несформированные PDF формируются заново">Скачать ZIP</button>
+</form>
+{% endif %}
+<div class="card">
+  <div class="table-responsive">
+    <table class="table align-middle m-0">
+      <thead><tr><th>Машина</th><th>Формат</th><th>Язык</th><th>Состояние</th><th class="text-end">Действия</th></tr></thead>
+      <tbody>
+        {% for vd in vehicle_docs %}
+        {% for s in vd.statuses %}
+        <tr>
+          <td>{% if loop.first %}<span class="fw-semibold">{{ vd.vehicle.name }}</span>{% if vd.vehicle.plate_number %} <span class="small text-secondary">{{ vd.vehicle.plate_number }}</span>{% endif %}{% endif %}</td>
+          <td>{% if s.language.value == "ru" %}{{ "краткий" if s.doc_type.value == "transport" else "полный" }}{% endif %}</td>
+          <td>{{ s.language.label }}</td>
+          <td>{{ doc_state(s, "нет оборудования в машине") }}</td>
+          <td class="text-end">{{ doc_actions(s, project.id, "vehicle_id", vd.vehicle.id, csrf_token) }}</td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="text-secondary small mt-2">Полный формат — как общий packing-лист (штрих-коды, комплекты, упаковка, вес, габариты, разбивка по категориям, аксессуары), но только для доли оборудования в этой машине. Штрих-коды к машинам не привязаны: у позиции, разделённой между машинами, выводятся все её коды с пометкой «N из M».</p>
+{% endif %}
 {% endblock %}

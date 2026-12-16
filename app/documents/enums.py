@@ -9,7 +9,8 @@ class DocumentType(enum.StrEnum):
     ESTIMATE = "estimate"  # PDF-смета (A4 книжная)
     PACKING = "packing"  # PDF packing-листа (A4 альбомная)
     PICKING = "picking"  # Упрощённый лист комплектации для склада (A4 книжная)
-    TRANSPORT = "transport"  # Packing-лист по машинам (A4 альбомная)
+    TRANSPORT = "transport"  # Packing-лист по машинам, краткий (A4 альбомная)
+    TRANSPORT_FULL = "transport_full"  # Packing-лист по машинам в формате общего листа
 
     @property
     def label(self) -> str:
@@ -18,6 +19,7 @@ class DocumentType(enum.StrEnum):
             "packing": "Packing-лист",
             "picking": "Лист комплектации",
             "transport": "Packing-лист по машинам",
+            "transport_full": "Packing-лист по машинам (полный)",
         }[self.value]
 
 

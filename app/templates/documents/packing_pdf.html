@@ -1,4 +1,5 @@
 <!doctype html>
+{% import "_packing_body.html" as pb with context %}
 <html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
@@ -8,169 +9,18 @@
   @font-face { font-family: "dejavu"; src: url("{{ font_bold }}"); font-weight: bold; }
   {% endif %}
   @page { size: a4 landscape; margin: 1cm; }
-  body { font-family: "dejavu", sans-serif; font-size: 8.5pt; color: #111; }
-  .head { width: 100%; border-bottom: 2px solid #333; padding-bottom: 6px; }
-  .head td { vertical-align: top; }
-  .company .name { font-size: 12pt; font-weight: bold; }
-  .logo { max-height: 50px; }
-  h1 { font-size: 14pt; margin: 10px 0 2px; }
-  .meta { font-size: 8.5pt; color: #444; margin-bottom: 8px; }
-  table.items { width: 100%; border-collapse: collapse; font-size: 7pt; table-layout: fixed; }
-  table.items th, table.items td {
-    padding: 2px 3px; border: 1px solid #ddd; text-align: left; vertical-align: top;
-    overflow-wrap: break-word; word-break: break-word; overflow: hidden;
-  }
-  table.items th { background: #f2f2f2; }
-  .num { text-align: right; }
-  .cat td { background: #e9ecef; font-weight: bold; }
-  .totals { margin-top: 8px; font-size: 10pt; font-weight: bold; text-align: right; }
-  .shortage { margin-top: 8px; color: #b00; font-size: 9pt; }
-  .bc { display: block; font-family: monospace; font-size: 6.5pt; margin-bottom: 1px; overflow: hidden; }
-  .bc .code, .bc .sn { white-space: nowrap; }
-  .footer { margin-top: 18px; padding-top: 6px; border-top: 1px solid #ccc; font-size: 8pt; color: #666; text-align: center; }
+  {{ pb.styles() }}
 </style>
 </head>
 <body>
-  <table class="head"><tr>
-    <td class="company">
-      <div class="name">{{ company.company_name or "—" }}</div>
-      {% if company.address %}<div style="font-size:8pt">{{ company.address }}</div>{% endif %}
-    </td>
-    <td class="num" width="25%">{% if logo_uri %}<img class="logo" src="{{ logo_uri }}" alt="">{% endif %}</td>
-  </tr></table>
+  {{ pb.company_head(company, logo_uri) }}
 
   <h1>{{ L.packing }} {{ title_number }}{% if combined %} — {{ L.all_stands }}{% endif %}</h1>
   {% if section_name %}<div class="meta"><b>{{ L.stand }}: {{ section_name }}</b></div>{% endif %}
   {% if stands %}<div class="meta"><b>{{ L.stands }}: {{ stands }}</b></div>{% endif %}
-  <div class="meta">
-    {{ L.date }}: {{ fmt_date(generated_at.date()) }} ·
-    {{ L.project }}: {{ project.name }} ({{ project.number }}) ·
-    {{ L.rental_dates }}: {{ fmt_date(project.start_date) }} – {{ fmt_date(project.end_date) }} ·
-    {{ L.shipped }}: {{ fmt_date(project.shipped_date) }} · {{ L.returned }}: {{ fmt_date(project.returned_date) }}
-  </div>
+  {{ pb.project_meta(project, generated_at) }}
 
-  <table class="items">
-    <colgroup>
-      {% if combined %}
-      <col style="width:16%"><col style="width:15%"><col style="width:15%"><col style="width:8%">
-      {% else %}
-      <col style="width:18%"><col style="width:18%"><col style="width:18%">
-      {% endif %}
-      <col style="width:7%"><col style="width:3%">
-      <col style="width:10%">
-      <col style="width:5%"><col style="width:6%"><col style="width:5%">
-      <col style="width:10%">
-    </colgroup>
-    <thead><tr>
-      <th>{{ L.name }}</th>
-      <th colspan="2">{{ L.serial }} / {{ L.barcode }}</th>
-      {% if combined %}<th>{{ L.stands }}</th>{% endif %}
-      <th class="num">{{ L.packed }}</th><th class="num">{{ L.unpacked }}</th>
-      <th>{{ L.weight }} ({{ L.eq_short }} + {{ L.pack_short }})</th>
-      <th class="num">{{ L.vol_loose }}</th><th class="num">{{ L.dimensions }}</th><th class="num">{{ L.volume }}</th>
-      <th>{{ L.comment }}</th>
-    </tr></thead>
-    <tbody>
-      {% set ns = namespace(group=None) %}
-      {% for line, c in rows %}
-        {% set gname = (L.additional if line.is_custom else (L.kits if line.is_kit else (L.accessory_kits if line.is_accessory_kit else (line.category_name or "—") ~ (" / " ~ line.subcategory_name if line.subcategory_name else "")))) %}
-        {% if gname != ns.group %}{% set ns.group = gname %}
-        <tr class="cat"><td colspan="{{ 11 if combined else 10 }}">{{ gname }}</td></tr>{% endif %}
-        <tr>
-          <td>{{ line.name }}{% if line.is_kit %} ({{ L.kit }})
-            {% for g in kit_content.get(line.id, []) %}<div style="color:#555">— {{ g.model_name }}: {% for it in g.items %}{{ it.barcode or it.serial_number or "—" }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endfor %}
-          {% elif line.is_accessory_kit %} ({{ L.accessory_kit }})
-            {% for cl in accessory_kit_content.get(line.id, []) %}<div style="color:#555">— {{ cl.name }}: {{ cl.quantity }}</div>{% endfor %}
-          {% endif %}</td>
-          {% if line.is_kit or line.is_accessory_kit %}
-          <td colspan="2">—</td>
-          {% else %}
-            {% set shown_items = line.shown_serial_items %}
-            {% set n = shown_items|length %}
-            {% if n == 0 %}
-            <td colspan="2">—</td>
-            {% else %}
-              {% set cols = 2 if n > 1 else 1 %}
-              {% set chunk = ((n - 1) // cols) + 1 %}
-              {% for col in range(cols) %}
-              <td>
-                {% for si in shown_items[col * chunk : (col + 1) * chunk] %}
-                <span class="bc"><span class="code">{{ si.barcode }}</span>{% if si.serial_number %} <span class="sn">({{ si.serial_number }})</span>{% endif %}</span>
-                {% endfor %}
-              </td>
-              {% endfor %}
-              {% if cols == 1 %}<td></td>{% endif %}
-            {% endif %}
-          {% endif %}
-          {% if combined %}<td>{% for t in line.stands_lines() %}<div>{{ t }}</div>{% endfor %}</td>{% endif %}
-          <td class="num">{{ c.packed }}{% if c.packages %} <span style="color:#666">/ {{ c.packages }} {{ L.packages_unit }}</span>{% endif %}</td>
-          <td class="num">{{ c.unpacked }}</td>
-          <td>{{ fmt_weight(c.equipment_weight) }} + {{ fmt_weight(c.packaging_weight) }} = <b>{{ fmt_weight(c.total_weight) }}</b></td>
-          <td class="num">{{ fmt_volume(c.equipment_volume) }}</td>
-          <td class="num">
-            {% if line.has_packing and line.pack_length_mm and line.pack_width_mm and line.pack_height_mm %}{{ line.pack_length_mm }}×{{ line.pack_width_mm }}×{{ line.pack_height_mm }}
-            {% elif line.length_mm and line.width_mm and line.height_mm %}{{ line.length_mm }}×{{ line.width_mm }}×{{ line.height_mm }}
-            {% else %}—{% endif %}
-          </td>
-          <td class="num">{{ fmt_volume(c.total_volume) }}</td>
-          <td>{{ line.comment or "" }}</td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-
-  {% for stand, text in shortages %}
-  <div class="shortage">{{ L.shortage }}{% if stand %} ({{ stand }}){% endif %}: {{ text }}</div>
-  {% endfor %}
-
-  <table class="items" style="margin-top:10px">
-    <thead><tr>
-      <th>{{ L.category }}</th>
-      <th class="num">{{ L.weight }}</th>
-      <th class="num">{{ L.volume }}</th>
-      <th class="num">{{ L.power_peak }}</th>
-      <th class="num">{{ L.power_nominal }}</th>
-    </tr></thead>
-    <tbody>
-      {% for b in breakdown %}
-      <tr>
-        <td>{{ b.category_name }}</td>
-        <td class="num">{{ fmt_weight(b.total_weight) }}</td>
-        <td class="num">{{ fmt_volume(b.total_volume) }}</td>
-        <td class="num">{{ fmt_power(b.power_peak_w) }}</td>
-        <td class="num">{{ fmt_power(b.power_nominal_w) }}</td>
-      </tr>
-      {% endfor %}
-      <tr class="cat">
-        <td>{{ L.grand_total }}</td>
-        <td class="num">{{ fmt_weight(totals.total_weight) }}</td>
-        <td class="num">{{ fmt_volume(totals.total_volume) }}</td>
-        <td class="num">{{ fmt_power(totals.total_power_peak_w) }}</td>
-        <td class="num">{{ fmt_power(totals.total_power_nominal_w) }}</td>
-      </tr>
-    </tbody>
-  </table>
-
-  {% if accessories %}
-  <table class="items" style="margin-top:10px">
-    <thead><tr><th>{{ L.accessory }}</th><th class="num">{{ L.qty }}</th></tr></thead>
-    <tbody>
-      {% for g in accessories %}
-      <tr class="cat"><td colspan="2">{{ g.category_name }}</td></tr>
-      {% for name, qty in g.items %}
-      <tr><td>{{ name }}</td><td class="num">{{ qty }}</td></tr>
-      {% endfor %}
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-
-  <div class="totals">
-    {{ L.total_weight }}: {{ fmt_weight(totals.total_weight) }} ·
-    {{ L.total_volume }}: {{ fmt_volume(totals.total_volume) }} ·
-    {{ L.total_power_peak }}: {{ fmt_power(totals.total_power_peak_w) }} ·
-    {{ L.total_power_nominal }}: {{ fmt_power(totals.total_power_nominal_w) }}
-  </div>
+  {{ pb.body(rows, totals, breakdown, accessories, shortages, kit_content, accessory_kit_content, combined) }}
   {% if company.pdf_footer %}<div class="footer">{{ company.pdf_footer }}</div>{% endif %}
 </body>
 </html>

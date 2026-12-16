@@ -124,7 +124,11 @@ def add_vehicle_to_project(db: Session, project: Project, vehicle: Vehicle) -> P
 
 
 def remove_project_vehicle(db: Session, project_vehicle: ProjectVehicle) -> None:
-    """Убрать машину из проекта — все её назначения снимаются (cascade)."""
+    """Убрать машину из проекта — все её назначения снимаются (cascade), PDF машины
+    (packing-лист отдельной машины) удаляются."""
+    from app.documents import builder
+
+    builder.delete_vehicle_documents(db, project_vehicle.project_id, project_vehicle.id)
     db.delete(project_vehicle)
     db.commit()
 

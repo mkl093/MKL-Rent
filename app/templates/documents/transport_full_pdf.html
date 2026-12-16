@@ -1,0 +1,61 @@
+<!doctype html>
+{% import "_packing_body.html" as pb with context %}
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<style>
+  {% if fontface %}
+  @font-face { font-family: "dejavu"; src: url("{{ font_regular }}"); font-weight: normal; }
+  @font-face { font-family: "dejavu"; src: url("{{ font_bold }}"); font-weight: bold; }
+  {% endif %}
+  @page { size: a4 landscape; margin: 1cm; }
+  {{ pb.styles() }}
+  /* Разрыв — условным классом из шаблона, не :first-child (xhtml2pdf его не понимает,
+     см. transport_pdf.html). */
+  .page-break { page-break-before: always; }
+  .overload { color: #b00; }
+  .stand td { background: #e9ecef; font-weight: bold; }
+</style>
+</head>
+<body>
+  {% for sheet in sheets %}
+  {% set pv = sheet.project_vehicle %}
+  {% set vt = sheet.vehicle.totals %}
+  <div class="sheet{{ '' if loop.first else ' page-break' }}">
+    {{ pb.company_head(company, logo_uri) }}
+
+    <h1>{{ L.packing }} {{ title_number }} — {{ pv.name }}{% if pv.plate_number %} ({{ pv.plate_number }}){% endif %}</h1>
+    {% if stands %}<div class="meta"><b>{{ L.stands }}: {{ stands }}</b></div>{% endif %}
+    <div class="meta"><b>
+      {{ L.vehicle }}: {{ pv.name }}{% if pv.plate_number %} · {{ L.plate }}: {{ pv.plate_number }}{% endif %} ·
+      {{ L.max_weight }}: {{ fmt_weight(vt.max_weight_kg) }} ·
+      {{ L.positions }}: {{ vt.positions }}
+      {% if vt.overload %}<span class="overload"> — {{ fmt_weight(vt.overload_kg) }} {{ L.total_weight|lower }}</span>{% endif %}
+    </b></div>
+    {{ pb.project_meta(project, generated_at) }}
+
+    {{ pb.body(sheet.rows, sheet.totals, sheet.breakdown, sheet.accessories, [], kit_content, accessory_kit_content, show_stands) }}
+    {% if company.pdf_footer %}<div class="footer">{{ company.pdf_footer }}</div>{% endif %}
+  </div>
+  {% endfor %}
+
+  {% if pool_groups %}
+  <div class="sheet page-break">
+    {{ pb.company_head(company, logo_uri) }}
+    <h1>{{ L.unassigned }}</h1>
+    <table class="items">
+      <colgroup><col style="width:85%"><col style="width:15%"></colgroup>
+      <thead><tr><th>{{ L.name }}</th><th class="num">{{ L.qty }}</th></tr></thead>
+      <tbody>
+        {% for section_name, items in pool_groups %}
+        {% if section_name %}<tr class="stand"><td colspan="2">{{ L.stand }}: {{ section_name }}</td></tr>{% endif %}
+        {% for item in items %}
+        <tr><td>{{ item.line.name }}</td><td class="num">{{ item.remaining }}</td></tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</body>
+</html>

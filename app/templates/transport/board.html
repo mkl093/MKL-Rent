@@ -92,6 +92,24 @@
               <div class="fw-semibold">{{ vb.project_vehicle.name }}</div>
               {% if vb.project_vehicle.plate_number %}<div class="text-secondary small">{{ vb.project_vehicle.plate_number }}</div>{% endif %}
             </div>
+            <div class="d-flex gap-1">
+            {% if vb.assignments %}
+            {# PDF packing-листа машины: открывается актуальным (устаревший формируется заново). #}
+            <form method="post" action="/projects/{{ project.id }}/documents/vehicle-pdf" target="_blank" class="m-0 dropdown">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="vehicle_id" value="{{ vb.project_vehicle.id }}">
+              <input type="hidden" name="back" value="/projects/{{ project.id }}/transport">
+              <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">PDF</button>
+              <div class="dropdown-menu dropdown-menu-end">
+                {% for fmt, fmt_label in [("transport_full", "Полный"), ("transport", "Краткий")] %}
+                <h6 class="dropdown-header">{{ fmt_label }}</h6>
+                {% for lang, lang_label in [("ru", "Русский"), ("en", "English"), ("de", "Deutsch")] %}
+                <button class="dropdown-item" name="variant" value="{{ fmt }}:{{ lang }}">{{ lang_label }}</button>
+                {% endfor %}
+                {% endfor %}
+              </div>
+            </form>
+            {% endif %}
             {% if editable %}
             <form method="post" action="/projects/{{ project.id }}/transport/vehicles/{{ vb.project_vehicle.id }}/delete" class="m-0"
                   onsubmit="return confirm('Убрать машину «{{ vb.project_vehicle.name }}» из проекта? Все назначения вернутся в пул.')">
@@ -99,6 +117,7 @@
               <button class="btn btn-sm btn-outline-danger">Убрать</button>
             </form>
             {% endif %}
+            </div>
           </div>
           <div class="card-body">
             <div class="d-flex justify-content-between small mb-1">

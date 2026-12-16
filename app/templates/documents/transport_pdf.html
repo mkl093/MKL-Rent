@@ -33,7 +33,7 @@
 </head>
 <body>
   {% set ns = namespace(first=True) %}
-  {% for vb in board.vehicles %}
+  {% for vb in vehicles %}
   <div class="sheet{{ '' if ns.first else ' page-break' }}">
     {% set ns.first = False %}
     <table class="head"><tr>
@@ -107,7 +107,7 @@
   </div>
   {% endfor %}
 
-  {% if board.unassigned %}
+  {% if pool_groups %}
   <div class="sheet{{ '' if ns.first else ' page-break' }}">
     <table class="head"><tr>
       <td class="company">
@@ -118,7 +118,7 @@
     <table class="items">
       <thead><tr><th>{{ L.name }}</th><th class="num">{{ L.qty }}</th></tr></thead>
       <tbody>
-        {% for section_name, items in board.pool_groups %}
+        {% for section_name, items in pool_groups %}
         {% if section_name %}<tr class="stand"><td colspan="2">{{ L.stand }}: {{ section_name }}</td></tr>{% endif %}
         {% for item in items %}
         <tr><td>{{ item.line.name }}</td><td class="num">{{ item.remaining }}</td></tr>
