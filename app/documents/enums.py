@@ -18,7 +18,7 @@ class DocumentType(enum.StrEnum):
             "estimate": "Смета",
             "packing": "Packing-лист",
             "picking": "Лист комплектации",
-            "transport": "Packing-лист по машинам",
+            "transport": "Packing-лист по машинам (краткий)",
             "transport_full": "Packing-лист по машинам (полный)",
         }[self.value]
 

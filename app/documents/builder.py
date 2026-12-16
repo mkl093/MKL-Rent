@@ -98,6 +98,7 @@ LABELS = {
         "packages": "Упак.",
         "packages_unit": "уп.",
         "split_codes": "в машине {qty} из {total}; коды — всей позиции",
+        "overload": "перегруз",
         "eq_weight": "Вес обор.",
         "pack_weight": "Вес упак.",
         "eq_short": "обор.",
@@ -171,6 +172,7 @@ LABELS = {
         "packages": "Pkgs",
         "packages_unit": "pkgs",
         "split_codes": "{qty} of {total} in this vehicle; codes of the whole item",
+        "overload": "overload",
         "eq_weight": "Eq. weight",
         "pack_weight": "Pack. weight",
         "eq_short": "eq.",
@@ -244,6 +246,7 @@ LABELS = {
         "packages": "Kolli",
         "packages_unit": "Kolli",
         "split_codes": "{qty} von {total} in diesem Fahrzeug; Codes der gesamten Position",
+        "overload": "Überladung",
         "eq_weight": "Ger.-Gew.",
         "pack_weight": "Verp.-Gew.",
         "eq_short": "Ger.",
@@ -668,23 +671,25 @@ def _picking_render(
     return html, _hash(fingerprint)
 
 
-def _transport_board(db: Session, project: Project):
-    """Packing-листы и доска распределения для документов по машинам."""
+def _transport_board(db: Session, project: Project, board=None):
+    """Packing-листы и доска распределения для документов по машинам. ``board`` —
+    уже собранная доска (статусы и ZIP строят её один раз на все машины)."""
     from app.transport import service as transport_service
 
     packings = list_packings(db, project)
     if not packings:
         raise PdfUnavailable("Packing-лист не создан")
-    board = transport_service.board(db, project)
+    if board is None:
+        board = transport_service.board(db, project)
     if not board.vehicles or not any(v.assignments for v in board.vehicles):
         raise PdfUnavailable("Оборудование не распределено по машинам")
     return packings, board
 
 
 def _board_vehicles(board, vehicle: ProjectVehicle | None) -> list:
-    """Машины документа: все (общий файл) или одна (файл машины)."""
+    """Машины документа: все с оборудованием (общий файл) или одна (файл машины)."""
     if vehicle is None:
-        return board.vehicles
+        return [v for v in board.vehicles if v.assignments]
     vb = next((v for v in board.vehicles if v.project_vehicle.id == vehicle.id), None)
     if vb is None or not vb.assignments:
         raise PdfUnavailable("В машине нет оборудования")
@@ -697,13 +702,14 @@ def _transport_render(
     lang: str,
     fontface: bool = True,
     vehicle: ProjectVehicle | None = None,
+    board=None,
 ) -> tuple[str, str]:
     """Краткий packing-лист по машинам: все машины + нераспределённое (``vehicle=None``)
     или лист одной машины."""
     from app.accessory_kits import service as accessory_kit_service
 
     company = get_company_settings(db)
-    packings, board = _transport_board(db, project)
+    packings, board = _transport_board(db, project, board)
     # Машины общие на проект: при нескольких площадках в заголовке — номер проекта.
     title_number = packings[0].number if len(packings) == 1 else project.number
     vehicles = _board_vehicles(board, vehicle)
@@ -778,6 +784,7 @@ def _transport_full_render(
     lang: str,
     fontface: bool = True,
     vehicle: ProjectVehicle | None = None,
+    board=None,
 ) -> tuple[str, str]:
     """Packing-лист по машинам в формате общего packing-листа: на каждую машину —
     штрих-коды, комплекты, упаковка, вес, габариты, объём, разбивка по категориям и
@@ -789,7 +796,7 @@ def _transport_full_render(
         # Как в packing-листе: довязать недостающие заготовки штрих-кодов.
         for pl in list_packings(db, project):
             backfill_quantity_barcodes(db, pl)
-    packings, board = _transport_board(db, project)
+    packings, board = _transport_board(db, project, board)
     title_number = packings[0].number if len(packings) == 1 else project.number
     labels = {
         "custom_label": LABELS[lang]["additional"],
@@ -877,17 +884,19 @@ def render_html(
     estimate: Estimate | None = None,
     packing: PackingList | None = None,
     vehicle: ProjectVehicle | None = None,
+    board=None,
 ) -> tuple[str, str]:
     """HTML документа и отпечаток данных. ``estimate`` — версия сметы для PDF сметы
     (по умолчанию — активная версия первой площадки); ``packing`` — лист площадки для
     packing-листа и листа комплектации (без него — общий лист проекта); ``vehicle`` —
-    машина проекта для packing-листа по машинам (без неё — все машины одним файлом)."""
+    машина проекта для packing-листа по машинам (без неё — все машины одним файлом),
+    ``board`` — уже собранная доска распределения (не строить её заново)."""
     if doc_type == DocumentType.ESTIMATE:
         return _estimate_render(db, project, lang, fontface, estimate)
     if doc_type in _PACKING_DOCS:
         return _RENDERERS[doc_type](db, project, lang, fontface, packing)
     if doc_type in TRANSPORT_DOCS:
-        return _RENDERERS[doc_type](db, project, lang, fontface, vehicle)
+        return _RENDERERS[doc_type](db, project, lang, fontface, vehicle, board)
     return _RENDERERS[doc_type](db, project, lang, fontface)
 
 
@@ -1039,6 +1048,7 @@ def generate(
     estimate: Estimate | None = None,
     packing: PackingList | None = None,
     vehicle: ProjectVehicle | None = None,
+    board=None,
 ) -> GeneratedDocument:
     """Сгенерировать PDF и заменить предыдущую версию того же сочетания (ТЗ §26.6).
 
@@ -1060,6 +1070,7 @@ def generate(
         estimate=estimate,
         packing=packing,
         vehicle=vehicle,
+        board=board,
     )
     pdf = _html_to_pdf(html)
 
@@ -1117,7 +1128,11 @@ def status(db: Session, project: Project) -> list[DocStatus]:
     PDF смет — по версиям (estimate_status), packing-лист и лист комплектации —
     по листам площадок (packing_status).
     """
+    from app.transport import service as transport_service
+
     packing_exists = bool(list_packings(db, project))
+    # Доска распределения — одна на оба формата packing-листа по машинам.
+    board = transport_service.board(db, project) if packing_exists else None
     result: list[DocStatus] = []
     for doc_type in DocumentType:
         if doc_type == DocumentType.ESTIMATE or doc_type in _PACKING_DOCS:
@@ -1126,7 +1141,9 @@ def status(db: Session, project: Project) -> list[DocStatus]:
         current_hash = None
         if available:
             try:
-                _, current_hash = render_html(db, project, doc_type, "ru")
+                _, current_hash = render_html(
+                    db, project, doc_type, "ru", board=board if doc_type in TRANSPORT_DOCS else None
+                )
             except PdfUnavailable:
                 available = False
         for lang in Language:
@@ -1193,17 +1210,22 @@ class VehicleDocs:
         return any(s.available for s in self.statuses)
 
 
-def vehicle_status(db: Session, project: Project) -> list[VehicleDocs]:
+def vehicle_status(db: Session, project: Project, board=None) -> list[VehicleDocs]:
     """Статусы packing-листов отдельных машин проекта (оба формата, все языки).
-    Машина без назначенного оборудования — «недоступно»."""
+    Машина без назначенного оборудования — «недоступно». Доска распределения
+    строится один раз на все машины (или передана готовой в ``board``)."""
     from app.transport import service as transport_service
 
+    if board is None:
+        board = transport_service.board(db, project)
     result: list[VehicleDocs] = []
     for pv in transport_service.list_project_vehicles(db, project):
         statuses: list[DocStatus] = []
         for doc_type in TRANSPORT_DOCS:
             try:
-                _, current_hash = render_html(db, project, doc_type, "ru", vehicle=pv)
+                _, current_hash = render_html(
+                    db, project, doc_type, "ru", vehicle=pv, board=board
+                )
                 available = True
             except PdfUnavailable:
                 current_hash, available = None, False
@@ -1225,29 +1247,37 @@ def ensure_current(
     lang: str,
     *,
     vehicle: ProjectVehicle | None = None,
-) -> GeneratedDocument:
+    board=None,
+) -> tuple[GeneratedDocument, bool]:
     """PDF packing-листа по машинам, актуальный на сейчас: сформированный и не
-    устаревший берётся как есть, иначе формируется заново (для выгрузки ZIP)."""
-    _, current_hash = render_html(db, project, doc_type, "ru", vehicle=vehicle)
+    устаревший берётся как есть, иначе формируется заново (ZIP, PDF с доски).
+    Возвращает (документ, сформирован ли сейчас)."""
+    _, current_hash = render_html(db, project, doc_type, "ru", vehicle=vehicle, board=board)
     doc = get_document(db, project.id, doc_type, lang, doc_scope(doc_type, vehicle=vehicle))
     if (
         doc is not None
         and doc.content_hash == current_hash
         and (Path(get_settings().storage_path) / doc.file_path).exists()
     ):
-        return doc
-    return generate(db, project, doc_type, lang, vehicle=vehicle)
+        return doc, False
+    return generate(db, project, doc_type, lang, vehicle=vehicle, board=board), True
 
 
-def delete_vehicle_documents(db: Session, project_id: int, vehicle_id: int) -> None:
-    """Удалить PDF машины (файлы и записи) — когда машину убирают из проекта.
-    Коммит — за вызывающим."""
-    docs = db.execute(
-        select(GeneratedDocument).where(
-            GeneratedDocument.project_id == project_id,
-            GeneratedDocument.scope == vehicle_scope(vehicle_id),
+def delete_vehicle_documents(db: Session, project_id: int, vehicle_id: int) -> list[Path]:
+    """Удалить записи PDF машины — когда машину убирают из проекта. Коммит — за
+    вызывающим; возвращает пути файлов, которые нужно стереть после коммита
+    (иначе при сбое коммита записи остались бы без файлов)."""
+    docs = (
+        db.execute(
+            select(GeneratedDocument).where(
+                GeneratedDocument.project_id == project_id,
+                GeneratedDocument.scope == vehicle_scope(vehicle_id),
+            )
         )
-    ).scalars()
+        .scalars()
+        .all()
+    )
+    storage = Path(get_settings().storage_path)
     for doc in docs:
-        (Path(get_settings().storage_path) / doc.file_path).unlink(missing_ok=True)
         db.delete(doc)
+    return [storage / doc.file_path for doc in docs]

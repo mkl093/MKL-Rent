@@ -30,7 +30,7 @@
       {{ L.vehicle }}: {{ pv.name }}{% if pv.plate_number %} · {{ L.plate }}: {{ pv.plate_number }}{% endif %} ·
       {{ L.max_weight }}: {{ fmt_weight(vt.max_weight_kg) }} ·
       {{ L.positions }}: {{ vt.positions }}
-      {% if vt.overload %}<span class="overload"> — {{ fmt_weight(vt.overload_kg) }} {{ L.total_weight|lower }}</span>{% endif %}
+      {% if vt.overload %}<span class="overload"> — {{ L.overload }} {{ fmt_weight(vt.overload_kg) }}</span>{% endif %}
     </b></div>
     {{ pb.project_meta(project, generated_at) }}
 

@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.audit.models import AuditLog
 from app.auth import service as auth_service
 from app.documents import builder
 from app.documents.enums import DocumentType
@@ -69,7 +70,8 @@ def _model(db, cat, name, accounting, barcodes, **extra):
 @pytest.fixture
 def env(db_session):
     """Колонка (количественная, со штрих-кодами, кейс на 4 шт., 10 кг + кейс 5 кг) — 8 шт.:
-    5 в «Газель», 3 в «Бус». Микшер (серийный) — 2 шт., оба в «Газель»."""
+    5 в «Газель», 3 в «Бус» (35 кг при грузоподъёмности 30 — перегруз 5 кг).
+    Микшер (серийный) — 2 шт., оба в «Газель»."""
     db = db_session
     cat = cat_service.create_category(db, "Звук")
     speaker = _model(
@@ -109,7 +111,7 @@ def env(db_session):
         db,
         project,
         transport_service.create_vehicle(
-            db, name="Бус", plate_number=None, max_weight_kg=Decimal("40"), comment=None
+            db, name="Бус", plate_number=None, max_weight_kg=Decimal("30"), comment=None
         ),
     )
     transport_service.assign(db, project, van, spk, 5)
@@ -197,6 +199,48 @@ def test_full_real_pdf_xhtml2pdf(env):
     assert "Газель" in texts[0] and "Бус" in texts[1]
 
 
+def test_overload_label(env):
+    """Перегруз подписан как перегруз (а не «общий вес») в обоих форматах."""
+    db, project, van, bus, spk, mix = env
+    for doc_type in (FULL, DocumentType.TRANSPORT):
+        html, _ = builder.render_html(db, project, doc_type, "ru", vehicle=bus)
+        assert "перегруз 5,0 кг" in html
+        html_de, _ = builder.render_html(db, project, doc_type, "de", vehicle=bus)
+        assert "Überladung" in html_de
+        html_van, _ = builder.render_html(db, project, doc_type, "ru", vehicle=van)
+        assert "перегруз" not in html_van
+
+
+def test_all_vehicles_file_skips_empty_vehicles(env):
+    db, project, van, bus, spk, mix = env
+    transport_service.add_vehicle_to_project(
+        db,
+        project,
+        transport_service.create_vehicle(
+            db, name="Пустая", plate_number=None, max_weight_kg=Decimal("500"), comment=None
+        ),
+    )
+    for doc_type in (FULL, DocumentType.TRANSPORT):
+        html, _ = builder.render_html(db, project, doc_type, "ru")
+        assert html.count('class="sheet') == 2
+        assert "Пустая" not in html
+
+
+def test_statuses_build_board_once(env, monkeypatch):
+    """Статусы по машинам строят доску распределения один раз, а не на каждый рендер."""
+    db, project, van, bus, spk, mix = env
+    calls = []
+    original = transport_service.board
+    monkeypatch.setattr(
+        transport_service, "board", lambda *a, **kw: calls.append(1) or original(*a, **kw)
+    )
+    builder.vehicle_status(db, project)
+    assert len(calls) == 1
+    calls.clear()
+    builder.status(db, project)
+    assert len(calls) == 1
+
+
 def test_brief_render_single_vehicle(env):
     db, project, van, bus, spk, mix = env
     transport_service.unassign(db, transport_service.get_assignment_for(db, bus, spk), 1)
@@ -274,16 +318,17 @@ def test_generate_per_vehicle_scope_and_staleness(env, storage):
 
 def test_ensure_current_reuses_fresh_pdf(env, storage, monkeypatch):
     db, project, van, bus, spk, mix = env
-    first = builder.ensure_current(db, project, FULL, "ru", vehicle=van)
+    first, generated = builder.ensure_current(db, project, FULL, "ru", vehicle=van)
+    assert generated
     generated_at = first.generated_at
     calls = []
     monkeypatch.setattr(builder, "_html_to_pdf", lambda html: calls.append(1) or b"%PDF")
-    again = builder.ensure_current(db, project, FULL, "ru", vehicle=van)
-    assert again.generated_at == generated_at and not calls
+    again, generated = builder.ensure_current(db, project, FULL, "ru", vehicle=van)
+    assert again.generated_at == generated_at and not calls and not generated
     mix.comment = "хрупкое"
     db.commit()
-    builder.ensure_current(db, project, FULL, "ru", vehicle=van)
-    assert calls == [1]
+    _, generated = builder.ensure_current(db, project, FULL, "ru", vehicle=van)
+    assert calls == [1] and generated
 
 
 def test_remove_vehicle_deletes_its_documents(env, storage):
@@ -373,6 +418,19 @@ def test_generate_all_vehicles_and_zip(auth_client, env, storage):
     assert len(names) == 2
     assert names[0].startswith("01_transport_full_") and "_en.pdf" in names[0]
 
+    # Журнал: массовое формирование и PDF, сформированные для ZIP.
+    entries = [e.description for e in db.query(AuditLog).order_by(AuditLog.id)]
+    assert any("краткий" in e and "Газель (А1)" in e and "Бус" in e for e in entries)
+    assert any("(выгрузка ZIP)" in e and "(полный)" in e for e in entries)
+
+    # Повторный ZIP — PDF актуальны, заново не формируются и в журнал не пишутся.
+    before = db.query(AuditLog).count()
+    auth_client.post(
+        f"{url}/vehicles-zip",
+        data={"csrf_token": token, "doc_type": "transport_full", "language": "en"},
+    )
+    assert db.query(AuditLog).count() == before
+
 
 def test_vehicle_pdf_from_board(auth_client, env, storage):
     db, project, van, bus, spk, mix = env
@@ -386,6 +444,7 @@ def test_vehicle_pdf_from_board(auth_client, env, storage):
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/pdf"
     assert resp.headers["content-disposition"].startswith("inline")
+    assert db.query(AuditLog).filter(AuditLog.description.contains("доски транспорта")).count() == 1
 
 
 def test_foreign_vehicle_rejected(auth_client, env, storage, db_session):
@@ -409,3 +468,95 @@ def test_foreign_vehicle_rejected(auth_client, env, storage, db_session):
     assert db.query(GeneratedDocument).count() == 0
     resp = auth_client.get(f"{url}/transport_full/{van.id}/ru/view", follow_redirects=False)
     assert resp.status_code in (302, 303, 307)
+
+
+# --- Отпечатки уже сформированных PDF не меняются ------------------------------
+# Формат данных отпечатка — как до появления полного формата и файлов машин
+# (master до b992d7c): иначе все ранее сформированные PDF стали бы «устаревшими».
+
+
+def _old_hash(data) -> str:
+    import json
+
+    return builder._hash(json.dumps(data, ensure_ascii=False, sort_keys=True))
+
+
+def _company(db):
+    from app.settings.service import get_company_settings
+
+    company = get_company_settings(db)
+    return [company.company_name, company.address, company.pdf_footer]
+
+
+def test_brief_all_vehicles_fingerprint_unchanged(env):
+    db, project, van, bus, spk, mix = env
+    transport_service.unassign(db, transport_service.get_assignment_for(db, bus, spk), 1)
+    board = transport_service.board(db, project)
+    packings = packing_service.list_packings(db, project)
+    expected = _old_hash(
+        {
+            "company": _company(db),
+            "project": [project.number, project.name],
+            "packing": [pl.number for pl in packings],
+            "vehicles": [
+                [
+                    v.project_vehicle.name,
+                    v.project_vehicle.plate_number,
+                    str(v.project_vehicle.max_weight_kg),
+                    [[a.line.name, a.assignment.quantity, []] for a in v.assignments],
+                ]
+                for v in board.vehicles
+            ],
+            "unassigned": [[u.line.name, u.remaining] for u in board.unassigned],
+        }
+    )
+    _, fp = builder.render_html(db, project, DocumentType.TRANSPORT, "ru")
+    assert fp == expected
+
+
+def test_stand_packing_fingerprint_unchanged(env):
+    db, project, van, bus, spk, mix = env
+    (packing,) = packing_service.list_packings(db, project)
+    ordered = builder._packing_ordered_lines(packing)
+    expected = _old_hash(
+        {
+            "company": _company(db),
+            "project": [
+                project.number,
+                project.name,
+                str(project.start_date),
+                str(project.end_date),
+                str(project.shipped_date),
+                str(project.returned_date),
+            ],
+            "packing": [packing.number, packing.status.value, packing.shortage_comment],
+            "accessories": [
+                [g.category_name, g.items] for g in packing_service.accessory_totals(db, packing)
+            ],
+            "lines": [
+                [
+                    ln.name,
+                    ln.planned_quantity,
+                    ln.fact_quantity,
+                    ln.packed_quantity,
+                    str(ln.unit_weight_kg),
+                    ln.length_mm,
+                    ln.width_mm,
+                    ln.height_mm,
+                    ln.has_packing,
+                    ln.pack_length_mm,
+                    ln.pack_width_mm,
+                    ln.pack_height_mm,
+                    ln.has_power,
+                    ln.power_peak_w,
+                    ln.power_nominal_w,
+                    sorted((si.barcode, si.confirmed_by_scan) for si in ln.serial_items),
+                    [],
+                    [],
+                ]
+                for ln in ordered
+            ],
+        }
+    )
+    _, fp = builder.render_html(db, project, DocumentType.PACKING, "ru", packing=packing)
+    assert fp == expected

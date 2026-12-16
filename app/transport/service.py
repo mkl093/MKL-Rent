@@ -128,9 +128,11 @@ def remove_project_vehicle(db: Session, project_vehicle: ProjectVehicle) -> None
     (packing-лист отдельной машины) удаляются."""
     from app.documents import builder
 
-    builder.delete_vehicle_documents(db, project_vehicle.project_id, project_vehicle.id)
+    files = builder.delete_vehicle_documents(db, project_vehicle.project_id, project_vehicle.id)
     db.delete(project_vehicle)
     db.commit()
+    for path in files:
+        path.unlink(missing_ok=True)
 
 
 # --- Распределение оборудования ---------------------------------------------

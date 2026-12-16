@@ -15,8 +15,9 @@
   {% endif %}
 {% endmacro %}
 
-{# Кнопки документа; obj_id — id версии сметы / packing-листа / машины проекта, None — документ проекта. #}
-{% macro doc_actions(s, project_id, obj_field, obj_id, token) %}
+{# Кнопки документа; obj_id — id версии сметы / packing-листа / машины проекта, None — документ проекта;
+   back — куда вернуться после формирования (по умолчанию — начало страницы). #}
+{% macro doc_actions(s, project_id, obj_field, obj_id, token, back=None) %}
   <div class="d-inline-flex gap-1">
     {% set path = s.doc_type.value ~ ('/' ~ obj_id if obj_id is not none else '') ~ '/' ~ s.language.value %}
     {% if s.generated %}
@@ -31,6 +32,7 @@
       <input type="hidden" name="doc_type" value="{{ s.doc_type.value }}">
       <input type="hidden" name="language" value="{{ s.language.value }}">
       {% if obj_field %}<input type="hidden" name="{{ obj_field }}" value="{{ obj_id }}">{% endif %}
+      {% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
       <button class="btn btn-sm btn-primary">{{ "Перегенерировать" if s.generated else "Сформировать" }}</button>
     </form>
     {% endif %}
@@ -151,7 +153,7 @@
           <td>{% if s.language.value == "ru" %}{{ "краткий" if s.doc_type.value == "transport" else "полный" }}{% endif %}</td>
           <td>{{ s.language.label }}</td>
           <td>{{ doc_state(s, "нет оборудования в машине") }}</td>
-          <td class="text-end">{{ doc_actions(s, project.id, "vehicle_id", vd.vehicle.id, csrf_token) }}</td>
+          <td class="text-end">{{ doc_actions(s, project.id, "vehicle_id", vd.vehicle.id, csrf_token, "/projects/" ~ project.id ~ "/documents#vehicle-docs") }}</td>
         </tr>
         {% endfor %}
         {% endfor %}

@@ -279,29 +279,24 @@ def documents_generate_vehicles(
         return redirect(back_url)
     if dt is None:
         return redirect(back_url)
-    done: list[str] = []
+    board, vehicles = _loaded_vehicles(db, project)
+    if not vehicles:
+        flash(request, "PDF не сформирован: оборудование не распределено по машинам", "danger")
+        return redirect(back_url)
+    done: list = []
     try:
-        for vd in builder.vehicle_status(db, project):
-            if vd.available:
-                builder.generate(db, project, dt, lang, vehicle=vd.vehicle)
-                done.append(_vehicle_title(vd.vehicle))
+        for vehicle in vehicles:
+            builder.generate(db, project, dt, lang, vehicle=vehicle, board=board)
+            done.append(vehicle)
     except builder.PdfUnavailable as exc:
         flash(request, f"PDF не сформирован: {exc}", "danger")
         return redirect(back_url)
-    if not done:
-        flash(request, "PDF не сформирован: оборудование не распределено по машинам", "danger")
-        return redirect(back_url)
-    audit_log(
-        db,
-        user,
-        EventType.DOCUMENT_GENERATE,
-        f"Сформированы PDF: {dt.label} по машинам ({lang.upper()}) для {project.number}: "
-        + ", ".join(done),
-        object_type="project",
-        object_id=project.id,
-    )
+    finally:
+        _log_vehicle_docs(db, user, project, dt, lang, done)
     flash(
-        request, f"PDF сформированы: {dt.label} — машин: {len(done)} ({lang.upper()}).", "success"
+        request,
+        f"PDF сформированы: {dt.label}, отдельные файлы машин — {len(done)} ({lang.upper()}).",
+        "success",
     )
     return redirect(back_url)
 
@@ -329,24 +324,28 @@ def documents_vehicles_zip(
         return redirect(back_url)
     if dt is None:
         return redirect(back_url)
+    board, vehicles = _loaded_vehicles(db, project)
+    if not vehicles:
+        flash(request, "PDF не сформирован: оборудование не распределено по машинам", "danger")
+        return redirect(back_url)
     storage = Path(get_settings().storage_path)
     buffer = io.BytesIO()
-    count = 0
+    regenerated: list = []
     try:
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            for vd in builder.vehicle_status(db, project):
-                if not vd.available:
-                    continue
-                doc = builder.ensure_current(db, project, dt, lang, vehicle=vd.vehicle)
-                count += 1
-                name = f"{count:02d}_" + _download_name(project, dt, lang, vehicle=vd.vehicle)
+            for num, vehicle in enumerate(vehicles, start=1):
+                doc, generated = builder.ensure_current(
+                    db, project, dt, lang, vehicle=vehicle, board=board
+                )
+                if generated:
+                    regenerated.append(vehicle)
+                name = f"{num:02d}_" + _download_name(project, dt, lang, vehicle=vehicle)
                 zf.write(storage / doc.file_path, arcname=name)
     except builder.PdfUnavailable as exc:
         flash(request, f"PDF не сформирован: {exc}", "danger")
         return redirect(back_url)
-    if not count:
-        flash(request, "PDF не сформирован: оборудование не распределено по машинам", "danger")
-        return redirect(back_url)
+    finally:
+        _log_vehicle_docs(db, user, project, dt, lang, regenerated, " (выгрузка ZIP)")
     buffer.seek(0)
     filename = _download_name(project, dt, lang, ext="zip")
     return StreamingResponse(
@@ -382,15 +381,40 @@ def documents_vehicle_pdf(
     if dt is None or vehicle is None:
         return redirect(back_url)
     try:
-        doc = builder.ensure_current(db, project, dt, lang, vehicle=vehicle)
+        doc, generated = builder.ensure_current(db, project, dt, lang, vehicle=vehicle)
     except builder.PdfUnavailable as exc:
         flash(request, f"PDF не сформирован: {exc}", "danger")
         return redirect(back_url)
+    if generated:
+        _log_vehicle_docs(db, user, project, dt, lang, [vehicle], " (с доски транспорта)")
     return FileResponse(
         str(Path(get_settings().storage_path) / doc.file_path),
         media_type="application/pdf",
         filename=_download_name(project, dt, lang, vehicle=vehicle),
         content_disposition_type="inline",
+    )
+
+
+def _loaded_vehicles(db: Session, project):
+    """Доска распределения и машины проекта, в которые назначено оборудование."""
+    if not list_packings(db, project):
+        return None, []
+    board = transport_service.board(db, project)
+    return board, [vb.project_vehicle for vb in board.vehicles if vb.assignments]
+
+
+def _log_vehicle_docs(db: Session, user, project, dt: DocumentType, lang: str, vehicles, how=""):
+    """Запись в журнал о PDF, сформированных по машинам (если они есть)."""
+    if not vehicles:
+        return
+    audit_log(
+        db,
+        user,
+        EventType.DOCUMENT_GENERATE,
+        f"Сформированы PDF{how}: {dt.label} ({lang.upper()}) для {project.number}: "
+        + ", ".join(_vehicle_title(v) for v in vehicles),
+        object_type="project",
+        object_id=project.id,
     )
 
 
